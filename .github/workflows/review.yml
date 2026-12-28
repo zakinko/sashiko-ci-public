@@ -1,0 +1,79 @@
+# Review commits with sashiko before they are sent anywhere.
+#	gh workflow run review.yml -f url=https://github.com/OWNER/REPO \
+#	    -f base=REV -f tip=REV -f project=linux
+# Each run is paid for: the runner, and what Gemini reads and writes.
+name: review
+run-name: "${{ inputs.project }} ${{ inputs.tip }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: "repository (public)", required: true }
+      base: { description: "commit before the series", required: true }
+      tip: { description: "last commit of the series", required: true }
+      project:
+        type: choice
+        options: [linux, qemu, gcc, llvm, binutils-gdb, openjdk]
+      model: { default: "gemini-4-neon" }
+      cheap: { type: boolean, default: true, description: "all stages in one pass" }
+      depth: { default: "500", description: "commits of history to fetch" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      URL: ${{ inputs.url }}
+      BASE: ${{ inputs.base }}
+      TIP: ${{ inputs.tip }}
+      PROJECT: ${{ inputs.project }}
+      MODEL: ${{ inputs.model }}
+      CHEAP: ${{ inputs.cheap }}
+      DEPTH: ${{ inputs.depth }}
+      V: v.0.9.11
+      SHA256: 179dc474065d30fd2e25fe3a7c4c33fefdbe5c13fdcfb1040a8fe88debd78948
+    steps:
+      - name: Install sashiko
+        run: |
+          set -eu
+          mkdir -p "$HOME/sashiko" && cd "$HOME/sashiko"
+          f=sashiko-$V-x86_64-unknown-linux-gnu.tar.gz
+          curl -sSfLO "https://github.com/sashiko-dev/sashiko/releases/download/$V/$f"
+          echo "$SHA256  $f" | sha256sum -c
+          tar xzf "$f"
+          dirname "$(find "$PWD" -type f -name sashiko | head -1)" >> "$GITHUB_PATH"
+      - name: Fetch the commits
+        run: |
+          set -eu
+          git init -q "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
+          git remote add origin "$URL"
+          git fetch -q --depth="$DEPTH" origin "$TIP"
+          git checkout -q --detach FETCH_HEAD
+          git merge-base --is-ancestor "$BASE" HEAD
+          git log --oneline "$BASE..HEAD"
+      - name: Review
+        env:
+          LLM_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$LLM_API_KEY" ] || { echo "GEMINI_API_KEY is not set"; exit 1; }
+          mkdir -p "$HOME/.config"
+          printf '[ai]\nprovider = "gemini"\nmodel = "%s"\n' "$MODEL" > "$HOME/.config/sashiko.toml"
+          cd "$RUNNER_TEMP/src"
+          set -- --project "$PROJECT"
+          [ "$CHEAP" = true ] && set -- "$@" --cheap
+          sashiko review "$BASE..HEAD" "$@" 2>&1 | tee "$RUNNER_TEMP/review.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: review
+          path: |
+            ${{ runner.temp }}/review.txt
+            ~/.local/share/sashiko
