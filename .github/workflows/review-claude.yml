@@ -61,13 +61,24 @@ jobs:
           set -eu
           npm install -g --silent "@anthropic-ai/claude-code@2.1.358"
           claude --version
+      # A kernel takes over ten minutes to fetch.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/src.git
+          key: src-${{ inputs.tip }}-${{ inputs.depth }}
       - name: Fetch the commits
         run: |
           set -eu
-          git init -q "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
-          git remote add origin "$URL"
-          git fetch -q --depth="$DEPTH" origin "$TIP"
-          git checkout -q --detach FETCH_HEAD
+          mkdir -p "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
+          export GIT_DIR="$HOME/src.git" GIT_WORK_TREE="$PWD"
+          if [ ! -d "$GIT_DIR" ]; then
+            git init -q
+            git remote add origin "$URL"
+            git fetch -q --depth="$DEPTH" origin "$TIP"
+          fi
+          git checkout -q -f --detach "$TIP"
+          unset GIT_DIR GIT_WORK_TREE
+          ln -s "$HOME/src.git" .git
           git merge-base --is-ancestor "$BASE" HEAD
           git log --oneline "$BASE..HEAD"
       - name: Review
@@ -93,9 +104,13 @@ jobs:
           cd "$RUNNER_TEMP/src"
           set -- --project "$PROJECT"
           [ "$CHEAP" = true ] && set -- "$@" --cheap
-          sashiko review "$BASE..HEAD" "$@" 2>&1 | tee "$RUNNER_TEMP/review.txt"
+          sashiko review "$BASE..HEAD" "$@" 2>&1 |
+            tee "$RUNNER_TEMP/review.txt" || rc=$?
+          # 1 means that it found something high or critical.
+          [ "${rc:-0}" -le 1 ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
+        continue-on-error: true
         with:
           name: review-${{ inputs.model }}
           path: |
