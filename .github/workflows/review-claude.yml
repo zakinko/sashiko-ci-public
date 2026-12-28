@@ -17,9 +17,11 @@ on:
         options: [linux, qemu, gcc, llvm, binutils-gdb, openjdk, netbsd, freebsd, abseil]
       model:
         type: choice
+        default: claude-opus-5-6
         options: [claude-opus-5-6, claude-mythos-5-2, claude-fable-5-2]
       effort:
         type: choice
+        default: high
         options: [high, medium, xhigh, max]
       cheap: { type: boolean, default: true, description: "all stages in one pass" }
       depth: { default: "500", description: "commits of history to fetch" }
