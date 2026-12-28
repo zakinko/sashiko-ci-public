@@ -116,3 +116,6 @@ jobs:
           path: |
             ${{ runner.temp }}/review.txt
             ~/.local/share/sashiko
+      - name: Make room to save the cache
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/src"
