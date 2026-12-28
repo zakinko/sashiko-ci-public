@@ -1,0 +1,103 @@
+# Review commits with sashiko, with Claude Code in place of Gemini.
+#	gh workflow run review-claude.yml -f url=https://github.com/OWNER/REPO \
+#	    -f base=REV -f tip=REV -f project=linux
+# Each run is paid for: the runner, and the limits of the Claude subscription
+# that CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token") belongs to.
+name: review-claude
+run-name: "${{ inputs.model }} ${{ inputs.project }} ${{ inputs.tip }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      url: { description: "repository (public)", required: true }
+      base: { description: "commit before the series", required: true }
+      tip: { description: "last commit of the series", required: true }
+      project:
+        type: choice
+        options: [linux, qemu, gcc, llvm, binutils-gdb, openjdk]
+      model:
+        type: choice
+        options: [claude-opus-5-6, claude-mythos-5-2, claude-fable-5-2]
+      effort:
+        type: choice
+        options: [high, medium, xhigh, max]
+      cheap: { type: boolean, default: true, description: "all stages in one pass" }
+      depth: { default: "500", description: "commits of history to fetch" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-claude
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      URL: ${{ inputs.url }}
+      BASE: ${{ inputs.base }}
+      TIP: ${{ inputs.tip }}
+      PROJECT: ${{ inputs.project }}
+      MODEL: ${{ inputs.model }}
+      EFFORT: ${{ inputs.effort }}
+      CHEAP: ${{ inputs.cheap }}
+      DEPTH: ${{ inputs.depth }}
+      V: v.0.9.11
+      SHA256: 179dc474065d30fd2e25fe3a7c4c33fefdbe5c13fdcfb1040a8fe88debd78948
+    steps:
+      - name: Install sashiko
+        run: |
+          set -eu
+          mkdir -p "$HOME/sashiko" && cd "$HOME/sashiko"
+          f=sashiko-$V-x86_64-unknown-linux-gnu.tar.gz
+          curl -sSfLO "https://github.com/sashiko-dev/sashiko/releases/download/$V/$f"
+          echo "$SHA256  $f" | sha256sum -c
+          tar xzf "$f"
+          dirname "$(find "$PWD" -type f -name sashiko | head -1)" >> "$GITHUB_PATH"
+      - name: Install Claude Code
+        run: |
+          set -eu
+          npm install -g --silent "@anthropic-ai/claude-code@2.1.358"
+          claude --version
+      - name: Fetch the commits
+        run: |
+          set -eu
+          git init -q "$RUNNER_TEMP/src" && cd "$RUNNER_TEMP/src"
+          git remote add origin "$URL"
+          git fetch -q --depth="$DEPTH" origin "$TIP"
+          git checkout -q --detach FETCH_HEAD
+          git merge-base --is-ancestor "$BASE" HEAD
+          git log --oneline "$BASE..HEAD"
+      - name: Review
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "CLAUDE_CODE_OAUTH_TOKEN is not set"; exit 1; }
+          mkdir -p "$HOME/.config"
+          cat > "$HOME/.config/sashiko.toml" <<EOF
+          [ai]
+          provider = "claude-cli"
+          model = "$MODEL"
+          max_input_tokens = 950000
+          max_interactions = 150
+
+          [ai.claude_cli]
+          effort = "$EFFORT"
+
+          [review]
+          concurrency = 2
+          EOF
+          cd "$RUNNER_TEMP/src"
+          set -- --project "$PROJECT"
+          [ "$CHEAP" = true ] && set -- "$@" --cheap
+          sashiko review "$BASE..HEAD" "$@" 2>&1 | tee "$RUNNER_TEMP/review.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: review-${{ inputs.model }}
+          path: |
+            ${{ runner.temp }}/review.txt
+            ~/.local/share/sashiko
