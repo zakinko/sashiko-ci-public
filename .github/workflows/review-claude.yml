@@ -14,7 +14,7 @@ on:
       tip: { description: "last commit of the series", required: true }
       project:
         type: choice
-        options: [linux, qemu, gcc, llvm, binutils-gdb, openjdk, netbsd, freebsd]
+        options: [linux, qemu, gcc, llvm, binutils-gdb, openjdk, netbsd, freebsd, abseil]
       model:
         type: choice
         options: [claude-opus-5-6, claude-mythos-5-2, claude-fable-5-2]
@@ -61,10 +61,10 @@ jobs:
           set -eu
           npm install -g --silent "@anthropic-ai/claude-code@2.1.358"
           claude --version
-      # sashiko has no NetBSD or FreeBSD project; the prompts are in this
+      # sashiko has no NetBSD, FreeBSD or Abseil project; the prompts are in this
       # repository.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: inputs.project == 'netbsd' || inputs.project == 'freebsd'
+        if: inputs.project == 'netbsd' || inputs.project == 'freebsd' || inputs.project == 'abseil'
         with:
           path: prompts
           sparse-checkout: projects/${{ inputs.project }}
@@ -112,7 +112,7 @@ jobs:
           set -- --project "$PROJECT"
           # gnome is the profile with the least text of its own.
           case "$PROJECT" in
-          netbsd|freebsd)
+          netbsd|freebsd|abseil)
             set -- --project gnome --prompts "$GITHUB_WORKSPACE/prompts/projects/$PROJECT/prompts" ;;
           esac
           [ "$CHEAP" = true ] && set -- "$@" --cheap
